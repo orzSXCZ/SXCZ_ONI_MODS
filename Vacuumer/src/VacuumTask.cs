@@ -1,197 +1,194 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Reflection;
 using HarmonyLib;
 using KSerialization;
+using TUNING;
 using UnityEngine;
 
-// Persistent room task, marker prefab, room changes, tools, chore panel, and breathing restrictions.
 namespace Vacuumer
 {
-    // One persistent task per designated room stores its scope, manages targets, and displays a marker.
-    // Three reusable sites handle extraction; Workable supplies the native skill requirement status.
+    // SaveLoadRoot already persists the marker position, including for legacy room markers.
     [SerializationConfig(MemberSerialization.OptIn)]
-    public sealed class VacuumTask : Workable
+    public sealed class VacuumTask : Workable, ISim200ms
     {
         internal const int PlacerLayer = 8;
-        private static readonly HashSet<VacuumTask> active = new HashSet<VacuumTask>();
-
-        // Persist the designated room and rebuild its runtime state on load.
-        [Serialize] private int[] roomCells;
-
-        // Rebuild runtime state on load; scope remains fixed despite door or wall changes.
-        private HashSet<int> scope;
-        private readonly List<VacuumWorkSite> sites = new List<VacuumWorkSite>();
-        private RoomHighlight highlight;
+        internal const string VacuumPerk = "VacuumerCanEvacuate";
+        private const float BaseRate = .5f;
+        private const double EmptyWaitSeconds = .5;
+        private const int RoomCellLimit = 128;
+        private static readonly HashSet<int> markedCells = new HashSet<int>();
+        private int cell = Grid.InvalidCell;
+        [MyCmpReq] private ElementConsumer consumer = null;
+        [MyCmpReq] private KSelectable selectable = null;
+        private Vector3 bottlePosition;
+        private TaskIcon icon;
         private StatusItem displayedWorkStatus;
-        private bool lacksSkill;
-        private bool refreshQueued;
         private bool confirmOnSpawn;
-        private int markerCell = Grid.InvalidCell;
-        internal bool Closing { get; private set; }
-        internal bool RoomMissing { get; private set; }
-        internal ISet<int> Cells => scope;
-        internal IReadOnlyList<VacuumWorkSite> WorkSites => sites;
+        private bool closing;
+        private double? emptySince;
+        private int roomCheckTicks;
 
         internal static bool HasGas(int cell) => Grid.IsValidCell(cell) && !Grid.Solid[cell]
             && Grid.Element[cell].IsGas && Grid.Mass[cell] > 0f;
-        internal static bool Open(int cell) => Grid.IsValidCell(cell) && !Grid.Solid[cell]
-            && (Grid.Element[cell].IsGas || Grid.Element[cell].id == SimHashes.Vacuum);
-        internal static VacuumTask At(int cell)
-            => active.FirstOrDefault(task => task != null && !task.Closing && task.scope.Contains(cell));
 
-        internal static bool BlocksBreathing(int cell)
-            => active.Any(task => !task.Closing && !task.RoomMissing && task.scope.Contains(cell));
-
-        internal static bool CanMark(int cell)
+        // A radius-two intake covers the center and its four cardinal neighbors.
+        private static bool HasGasInRange(int cell)
         {
-            if (!HasGas(cell) || Grid.Objects[cell, PlacerLayer] != null || At(cell) != null) return false;
-            var room = RoomRules.Capture(cell);
-            return room != null && room.Any(HasGas) && !room.Any(c => At(c) != null);
+            if (!Grid.IsValidCell(cell)) return false;
+            return HasGas(cell) || HasGas(Grid.CellLeft(cell)) || HasGas(Grid.CellRight(cell))
+                || HasGas(Grid.CellAbove(cell)) || HasGas(Grid.CellBelow(cell));
         }
 
-        internal static int MarkerCell(int[] cells)
-            => RoomRules.Center(cells.Where(c => Open(c) && Grid.Objects[c, PlacerLayer] == null), Grid.WidthInCells);
-
-        internal void SetRoom(int[] cells)
+        private bool UpdateIntake(bool working)
         {
-            roomCells = cells == null ? null : (int[])cells.Clone();
+            if (closing) return true;
+            var center = Grid.Element[cell];
+            bool blocked = Grid.Solid[cell] || (!center.IsGas && center.id != SimHashes.Vacuum);
+            bool gas = !blocked && HasGasInRange(cell);
+            consumer.EnableConsumption(working && gas);
+            if (blocked) return true;
+            if (gas)
+            {
+                emptySince = null;
+                return false;
+            }
+
+            // Work tick dt is scaled by worker efficiency. Use simulation time for the empty interval.
+            double now = GameClock.Instance.GetTimeAsDouble();
+            emptySince ??= now;
+            return now - emptySince.Value >= EmptyWaitSeconds;
         }
+
+        internal static bool BlocksBreathing(int cell) => markedCells.Contains(cell);
 
         protected override void OnPrefabInit()
         {
             base.OnPrefabInit();
-            showProgressBar = false;
-            lightEfficiencyBonus = false;
-            // Show colony skill requirements on the persistent room task; native chores enforce worker eligibility.
-            requiredSkillPerk = RoomRules.VacuumPerk;
-            shouldShowSkillPerkStatusItem = true;
-            requireMinionToWork = true;
+            SetOffsetTable(OffsetGroups.InvertedStandardTable);
             SetWorkTime(float.PositiveInfinity);
+            showProgressBar = false;
+            synchronizeAnims = false;
+            faceTargetWhenWorking = true;
+            requireMinionToWork = true;
+            preferUnreservedCell = true;
+            lightEfficiencyBonus = false;
+            shouldTransferDiseaseWithWorker = false;
+            workingPstComplete = null;
+            workingPstFailed = null;
+            workerStatusItem = VacuumAssets.Working;
+            attributeConverter = Db.Get().AttributeConverters.TidyingSpeed;
+            attributeExperienceMultiplier = DUPLICANTSTATS.ATTRIBUTE_LEVELING.PART_DAY_EXPERIENCE;
+            skillExperienceSkillGroup = Db.Get().SkillGroups.Basekeeping.Id;
+            skillExperienceMultiplier = SKILLS.PART_DAY_EXPERIENCE;
+            requiredSkillPerk = VacuumPerk;
             Subscribe((int)GameHashes.Cancel, _ => Finish());
         }
 
         protected override void OnSpawn()
         {
             base.OnSpawn();
-            markerCell = Grid.PosToCell(this);
-            if (!RestoreRoomScope())
+            int target = Grid.PosToCell(this);
+            if (!Grid.IsValidCell(target))
+            {
+                Finish();
+                return;
+            }
+            var existing = Grid.Objects[target, PlacerLayer];
+            if (existing != null && existing != gameObject)
             {
                 Finish();
                 return;
             }
 
-            transform.SetPosition(Grid.CellToPosCBC(markerCell, Grid.SceneLayer.Move));
-            active.Add(this);
-            Grid.Objects[markerCell, PlacerLayer] = gameObject;
+            cell = target;
+            if (UpdateIntake(working: false))
+            {
+                Finish();
+                return;
+            }
+            if (existing == null) Grid.Objects[cell, PlacerLayer] = gameObject;
+            markedCells.Add(cell);
+            consumer.OnElementConsumed += DropGas;
             Prioritizable.AddRef(gameObject);
-            GetComponent<KSelectable>().SetName(VacuumAssets.TaskName);
-            highlight = RoomHighlight.Create(transform);
-            highlight.Show(scope, markerCell);
-            if (confirmOnSpawn) PlayConfirm();
+            selectable.SetName(VacuumAssets.TaskName);
+            icon = new TaskIcon(transform, false);
+            icon.SetPosition(cell);
+            icon.Show(true);
+            if (confirmOnSpawn) icon.PlayConfirm();
             Subscribe((int)GameHashes.RefreshUserMenu, _ => Game.Instance.userMenu.AddButton(gameObject,
                 new KIconButtonMenu.ButtonInfo("icon_cancel", VacuumStrings.CANCEL_NAME, Finish,
-                    Action.NumActions, tooltipText: VacuumStrings.CANCEL_DESCRIPTION)));
-            // Workable subscribes to RolesUpdated and MinionMigration; also handle arrivals and removals.
+                    VacuumInput.NoHotkey, tooltipText: VacuumStrings.CANCEL_DESCRIPTION)));
             Subscribe(Game.Instance.gameObject, (int)GameHashes.MinionDelta, UpdateStatusItem);
-            RefreshRoomBoundary();
-            if (!RoomMissing) CreateWorkSites();
+            Subscribe((int)GameHashes.SelectObject, _ => UpdateRoomWarning());
             UpdateStatusItem();
-            RefreshWork();
-        }
 
-        private bool RestoreRoomScope()
-        {
-            if (roomCells == null || roomCells.Length == 0) return false;
-
-            scope = new HashSet<int>(roomCells.Where(Grid.IsValidCell));
-            if (scope.Count == 0 || scope.Any(cell => At(cell) != null)) return false;
-
-            int center = MarkerCell(scope.ToArray());
-            // Preserve invalid tasks on load so even a fully filled scope can show its error and be cancelled.
-            if (center == Grid.InvalidCell)
-                center = RoomRules.Center(scope.Where(c => Grid.Objects[c, PlacerLayer] == null ||
-                    Grid.Objects[c, PlacerLayer] == gameObject), Grid.WidthInCells);
-            if (center == Grid.InvalidCell) return false;
-            markerCell = center;
-            return true;
+            // One native chore owns the marker. Interruptions release the worker, not the task.
+            new WorkChore<VacuumTask>(VacuumAssets.ChoreType, this, on_complete: _ => Finish(),
+                only_when_operational: false);
         }
 
         internal void PlayConfirm()
         {
-            if (Closing) return;
-            // OnSpawn may follow SetActive a frame later; remember clicks without replaying confirmation on load.
-            confirmOnSpawn = highlight == null;
-            if (highlight != null) highlight.PlayConfirm();
+            if (icon == null) confirmOnSpawn = true;
+            else icon.PlayConfirm();
         }
 
-        internal static void OnRoomsRefreshed()
+        public void Sim200ms(float dt)
         {
-            foreach (var task in active.ToArray()) task.RefreshRoomBoundary();
+            // Gas can leave a cell while the errand is waiting or the worker is approaching.
+            if (worker == null && UpdateIntake(working: false)) Finish();
+            if (roomCheckTicks > 0 && --roomCheckTicks == 0) UpdateRoomWarning();
         }
 
-        private void RefreshRoomBoundary()
+        private void UpdateRoomWarning()
         {
-            if (Closing || scope == null) return;
-
-            // Check boundaries only on initial load and after native room rebuilding.
-            // Compare cells rather than Room instances to allow recovery after rebuilding or loading.
-            var currentRoom = RoomRules.Capture(markerCell);
-            bool missing = currentRoom == null || !scope.SetEquals(currentRoom);
-            if (RoomMissing == missing) return;
-            RoomMissing = missing;
-            if (RoomMissing) RemoveSites();
-            else CreateWorkSites();
-            UpdateStatus();
-            QueueRefresh();
+            if (closing) return;
+            // Scan on selection and every five 200 ms simulation ticks until deselected.
+            bool selected = selectable.IsSelected;
+            roomCheckTicks = selected ? 5 : 0;
+            bool show = selected && ExceedsRoomLimit(cell);
+            var warning = VacuumAssets.OutsideRoom;
+            if (show == selectable.HasStatusItem(warning)) return;
+            if (show) selectable.AddStatusItem(warning);
+            else selectable.RemoveStatusItem(warning, immediate: true);
         }
 
-        internal void QueueRefresh()
+        private static bool ExceedsRoomLimit(int start)
         {
-            if (Closing || refreshQueued) return;
-            refreshQueued = true;
-            // Defer once until the current work or gas callback unwinds before possibly deleting the task.
-            GameScheduler.Instance.ScheduleNextGameTick("Room vacuum work changed", _ =>
+            if (!Grid.IsWorldValidCell(start)) return false;
+            int world = Grid.WorldIdx[start];
+            using var visited = HashSetPool<int, VacuumTask>.Allocate();
+            using var cells = ListPool<int, VacuumTask>.Allocate();
+
+            bool Visit(int next)
             {
-                if (this == null) return;
-                refreshQueued = false;
-                RefreshWork();
-            });
-        }
-
-        internal void RefreshWork()
-        {
-            if (Closing || scope == null || RoomMissing) return;
-
-            // Stopped consumers outlive the room briefly to bottle their remaining simulation results.
-            if (!scope.Any(HasGas))
-            {
-                Finish();
-                return;
+                if (!Grid.IsValidCellInWorld(next, world)) return false;
+                // Mesh and airflow tiles can support a worker while still passing gas.
+                var element = Grid.Element[next];
+                if ((!element.IsGas && element.id != SimHashes.Vacuum) ||
+                    (Grid.Properties[next] & (byte)Sim.Cell.Properties.GasImpermeable) != 0 ||
+                    !visited.Add(next)) return false;
+                if (visited.Count > RoomCellLimit) return true;
+                cells.Add(next);
+                return false;
             }
 
-            foreach (var site in sites) site.EnsureChore();
-            UpdateStatus();
-        }
-
-        private void UpdateStatus()
-        {
-            highlight.SetBlocked(RoomMissing || lacksSkill);
-            highlight.ShowArea(!RoomMissing);
-            GetComponent<KSelectable>().SetStatusItem(Db.Get().StatusItemCategories.Main,
-                RoomMissing ? VacuumAssets.RoomMissing :
-                sites.Any(site => site.worker != null) ? VacuumAssets.Working : VacuumAssets.Waiting);
+            Visit(start);
+            for (int i = 0; i < cells.Count; i++)
+            {
+                int current = cells[i];
+                if (Visit(Grid.CellLeft(current)) || Visit(Grid.CellRight(current)) ||
+                    Visit(Grid.CellAbove(current)) || Visit(Grid.CellBelow(current))) return true;
+            }
+            return false;
         }
 
         protected override void UpdateStatusItem(object data = null)
         {
-            if (Closing) return;
-            var selectable = GetComponent<KSelectable>();
+            if (closing) return;
             if (selectable == null) return;
 
             // Keep Workable's status selection rules, driven by native skill and population events.
-            lacksSkill = !MinionResume.AnyMinionHasPerk(requiredSkillPerk, this.GetMyWorldId());
+            bool lacksSkill = !MinionResume.AnyMinionHasPerk(requiredSkillPerk, this.GetMyWorldId());
             StatusItem status = null;
             object statusData = null;
             if (worker == null)
@@ -208,11 +205,6 @@ namespace Vacuumer
                             : Db.Get().BuildingStatusItems.ColonyLacksRequiredSkillPerk;
                 }
             }
-            else
-            {
-                status = workingStatusItem;
-                statusData = this;
-            }
 
             // Repeated removal and addition triggers fading, causing flicker and duplicate status rows.
             if (status != displayedWorkStatus)
@@ -222,56 +214,76 @@ namespace Vacuumer
                 displayedWorkStatus = status;
             }
 
-            // base.OnSpawn calls this before initialization; update visuals only once ready.
-            if (scope == null || highlight == null) return;
-            UpdateStatus();
-            QueueRefresh();
+            if (icon == null) return;
+            icon.SetColor(lacksSkill ? new Color(1f, .25f, .25f, 1f) : Color.white);
+            selectable.SetStatusItem(Db.Get().StatusItemCategories.Main,
+                worker == null ? VacuumAssets.Waiting : VacuumAssets.Working);
         }
 
-        private void CreateWorkSites()
+        public override AnimInfo GetAnim(WorkerBase worker)
         {
-            if (sites.Count != 0) return;
-            for (int i = 0; i < Math.Min(3, scope.Count); i++)
+            var state = new MultitoolController.Instance(this, worker, "pickup", null);
+            var events = worker.GetComponent<AnimEventHandler>();
+            events.SetTargetPos(GetTargetPoint());
+            events.UpdateWorkTarget(GetTargetPoint());
+            return new AnimInfo { smi = state };
+        }
+
+        protected override bool OnWorkTick(WorkerBase worker, float dt)
+        {
+            if (UpdateIntake(working: true)) return true;
+            if (emptySince.HasValue) return false;
+            // ElementConsumer runs on simulation time, so apply native work efficiency to its rate once.
+            float rate = BaseRate * GetEfficiencyMultiplier(worker);
+            if (consumer.consumptionRate != rate)
             {
-                int cell = RoomRules.SpreadTarget(scope, sites.Select(site => site.TargetCell), Grid.WidthInCells);
-                sites.Add(VacuumWorkSite.Create(this, cell));
+                consumer.consumptionRate = rate;
+                consumer.RefreshConsumptionRate();
             }
+            return false;
         }
 
-        internal void CancelAt(int cell)
+        protected override void OnStartWork(WorkerBase worker)
         {
-            // An invalid room has no visible area; only its visible marker cell accepts cancellation.
-            if (!RoomMissing || cell == markerCell) Finish();
+            if (closing) return;
+            bottlePosition = Grid.CellToPosCCC(Grid.PosToCell(worker), Grid.SceneLayer.Ore);
+            consumer.consumptionRate = BaseRate * GetEfficiencyMultiplier(worker);
+            UpdateIntake(working: true);
         }
 
-        internal void Finish()
+        protected override void OnStopWork(WorkerBase worker) => consumer.EnableConsumption(false);
+        protected override void OnCompleteWork(WorkerBase worker) => consumer.EnableConsumption(false);
+
+        private void DropGas(Sim.ConsumedMassInfo result)
+            => GasSourceManager.Instance.CreateChunk(ElementLoader.elements[result.removedElemIdx], result.mass,
+                result.temperature, result.diseaseIdx, result.diseaseCount, bottlePosition);
+
+        private void Finish()
         {
-            if (Closing) return;
-            // Stop scheduling and breathing restrictions first; outstanding callbacks still settle their gas.
-            Closing = true;
-            RemoveSites();
+            if (closing) return;
+            closing = true;
+            consumer.EnableConsumption(false);
             gameObject.DeleteObject();
         }
 
-        private void RemoveSites()
+        // Native scene changes skip OnCleanUp when switching saves.
+        protected override void OnForcedCleanUp()
         {
-            foreach (var site in sites) if (site != null) site.Remove();
-            sites.Clear();
+            markedCells.Remove(cell);
+            base.OnForcedCleanUp();
         }
 
         protected override void OnCleanUp()
         {
-            Closing = true;
-            active.Remove(this);
-            RemoveSites();
-            if (highlight != null) highlight.Dispose();
-            if (Grid.IsValidCell(markerCell) && Grid.Objects[markerCell, PlacerLayer] == gameObject)
-                Grid.Objects[markerCell, PlacerLayer] = null;
+            closing = true;
+            consumer.OnElementConsumed -= DropGas;
+            icon?.Dispose();
+            if (Grid.IsValidCell(cell) && Grid.Objects[cell, PlacerLayer] == gameObject)
+                Grid.Objects[cell, PlacerLayer] = null;
             base.OnCleanUp();
         }
     }
 
-    // Saveable room marker; keep its ID and component type names stable for existing saves.
     public sealed class VacuumMarkerConfig : CommonPlacerConfig, IEntityConfig
     {
         public const string Id = "VacuumerMarker";
@@ -279,12 +291,16 @@ namespace Vacuumer
 
         public GameObject CreatePrefab()
         {
-            var material = new Material(Assets.instance.mopPlacerAssets.material);
-            material.mainTexture = VacuumAssets.MarkerIcon.texture;
-            material.color = Color.white;
-            var go = CreatePrefab(Id, VacuumAssets.TaskName, material);
-            go.transform.Find("Mask").gameObject.SetActive(false);
+            var go = CreatePrefab(Id, VacuumAssets.TaskName, Assets.instance.mopPlacerAssets.material);
             go.AddTag(GameTags.NotConversationTopic);
+            // The native consumer starts disabled and is excluded from save files.
+            var consumer = go.AddOrGet<ElementConsumer>();
+            consumer.configuration = ElementConsumer.Configuration.AllGas;
+            consumer.consumptionRadius = 2;
+            consumer.storeOnConsume = false;
+            consumer.ignoreActiveChanged = true;
+            consumer.showInStatusPanel = false;
+            consumer.showDescriptor = false;
             go.AddOrGet<VacuumTask>();
             return go;
         }
@@ -293,15 +309,7 @@ namespace Vacuumer
         public void OnSpawn(GameObject go) { }
     }
 
-    // Task markers are outside the building layer and do not receive native UpdateRoom events.
-    // Notify tasks after the entire native rebuild to avoid temporary demolition or merge results.
-    [HarmonyPatch(typeof(RoomProber), nameof(RoomProber.Refresh))]
-    internal static class RoomChangePatch
-    {
-        internal static void Postfix() => VacuumTask.OnRoomsRefreshed();
-    }
-
-    // Use the native cleanup filter; only cancellation of invalid rooms is limited to the marker cell.
+    // Let both native tools act on the marker in the selected cell, using their mop filters.
     [HarmonyPatch(typeof(FilteredDragTool), nameof(FilteredDragTool.GetFilterLayerFromGameObject))]
     internal static class CleanupFilterPatch
     {
@@ -311,136 +319,21 @@ namespace Vacuumer
         }
     }
 
-    [HarmonyPatch(typeof(CancelTool), "OnDragTool")]
-    internal static class RoomCancelPatch
+    [HarmonyPatch(typeof(PrioritizeTool), nameof(PrioritizeTool.GetFilterLayerFromGameObject))]
+    internal static class PriorityFilterPatch
     {
-        internal static void Postfix(CancelTool __instance, int cell)
+        internal static void Postfix(GameObject input, ref string __result)
         {
-            if (__instance.IsActiveLayer("CleanAndClear")) VacuumTask.At(cell)?.CancelAt(cell);
+            if (input.GetComponent<VacuumTask>() != null) __result = ToolParameterMenu.FILTERLAYERS.CLEAN;
         }
     }
 
-    [HarmonyPatch(typeof(PrioritizeTool), "OnDragTool")]
-    internal static class RoomPriorityPatch
-    {
-        internal static void Postfix(PrioritizeTool __instance, int cell)
-        {
-            if (!__instance.IsActiveLayer("CleanAndClear")) return;
-            var room = VacuumTask.At(cell);
-            if (room != null) room.GetComponent<Prioritizable>().SetMasterPriority(
-                ToolMenu.Instance.PriorityScreen.GetLastSelectedPriority());
-        }
-    }
-
-    [HarmonyPatch(typeof(BuildingChoresPanel), "RefreshDetails")]
-    internal static class TaskPanelPatch
-    {
-        private static readonly Func<BuildingChoresPanel, string, ChoreType, RectTransform, HierarchyReferences> GetChoreEntry =
-            AccessTools.MethodDelegate<Func<BuildingChoresPanel, string, ChoreType, RectTransform, HierarchyReferences>>(
-                AccessTools.Method(typeof(BuildingChoresPanel), "GetChoreEntry"));
-        private static readonly Func<BuildingChoresPanel, BuildingChoresPanel.DupeEntryData, RectTransform, BuildingChoresPanelDupeRow> GetDupeEntry =
-            AccessTools.MethodDelegate<Func<BuildingChoresPanel, BuildingChoresPanel.DupeEntryData, RectTransform, BuildingChoresPanelDupeRow>>(
-                AccessTools.Method(typeof(BuildingChoresPanel), "GetDupeEntry"));
-        private static readonly AccessTools.FieldRef<ChoreDriver, Chore.Precondition.Context> CurrentContext =
-            AccessTools.FieldRefAccess<ChoreDriver, Chore.Precondition.Context>("context");
-
-        internal static void Prefix(BuildingChoresPanel __instance, GameObject ___selectedTarget, HierarchyReferences ___choreGroup)
-        {
-            var room = ___selectedTarget.GetComponent<VacuumTask>();
-            if (room == null) return;
-
-            // Show one room chore and each Duplicant's best native scheduling result across all room targets.
-            var entry = GetChoreEntry(__instance, VacuumAssets.TaskName, VacuumAssets.ChoreType,
-                ___choreGroup.GetReference<RectTransform>("EntriesContainer"));
-            var parent = entry.GetReference<RectTransform>("DupeContainer");
-            foreach (var data in CollectEntries(room.WorkSites)) GetDupeEntry(__instance, data, parent);
-            // Leave child sites out of native matching; retain native row recycling and counter resets.
-        }
-
-        internal static List<BuildingChoresPanel.DupeEntryData> CollectEntries(IEnumerable<VacuumWorkSite> sites)
-        {
-            var entries = new List<BuildingChoresPanel.DupeEntryData>();
-            var chores = new HashSet<Chore>(sites.Where(site => site != null && site.CurrentChore != null)
-                .Select(site => site.CurrentChore));
-            if (chores.Count == 0) return entries;
-            foreach (var identity in Components.LiveMinionIdentities.Items)
-            {
-                var consumer = identity.GetComponent<ChoreConsumer>();
-                if (consumer == null) continue;
-                var data = FindEntry(chores, consumer);
-                if (data != null) entries.Add(data);
-            }
-            entries.Sort();
-            return entries;
-        }
-
-        internal static BuildingChoresPanel.DupeEntryData FindEntry(ISet<Chore> chores, ChoreConsumer consumer)
-        {
-            // A running chore may be absent from candidate snapshots; use its native driver context.
-            var current = CurrentContext(consumer.choreDriver);
-            if (current.chore != null && chores.Contains(current.chore) && current.chore.driver == consumer.choreDriver)
-                return Entry(current, 0);
-
-            var snapshot = consumer.GetLastPreconditionSnapshot();
-            if (snapshot.doFailedContextsNeedSorting)
-            {
-                snapshot.failedContexts.Sort();
-                snapshot.doFailedContextsNeedSorting = false;
-            }
-            int rank = 0;
-            // Match native order: successful candidates in reverse, then failed candidates in reverse.
-            var data = Find(snapshot.succeededContexts);
-            return data ?? Find(snapshot.failedContexts);
-
-            BuildingChoresPanel.DupeEntryData Find(List<Chore.Precondition.Context> contexts)
-            {
-                for (int i = contexts.Count - 1; i >= 0; i--)
-                {
-                    var context = contexts[i];
-                    if (context.chore.driver != null && context.chore.driver != consumer.choreDriver) continue;
-                    bool available = context.IsPotentialSuccess();
-                    if (available) rank++;
-                    if (chores.Contains(context.chore)) return Entry(context, available ? rank : int.MaxValue);
-                }
-                return null;
-            }
-
-            BuildingChoresPanel.DupeEntryData Entry(Chore.Precondition.Context context, int rank)
-                => new BuildingChoresPanel.DupeEntryData
-                {
-                    consumer = consumer,
-                    context = context,
-                    personalPriority = consumer.GetPersonalPriority(context.chore.choreType),
-                    rank = rank
-                };
-        }
-    }
-
-    // Exclude ambient oxygen in designated rooms; native suit and mask tank behavior remains unchanged.
-    [HarmonyPatch]
-    internal static class VacuumBreathingCellPatch
-    {
-        internal static MethodBase TargetMethod() => AccessTools.Method(typeof(GasBreatherFromWorldProvider),
-            nameof(GasBreatherFromWorldProvider.GetBestBreathableCellAroundSpecificCell),
-            new[] { typeof(int), typeof(CellOffset[]), typeof(OxygenBreather), typeof(float).MakeByRefType() });
-
-        internal static bool Prefix(int theSpecificCell, ref float totalBreathableMassAroundCell,
-            ref GasBreatherFromWorldProvider.BreathableCellData __result)
-        {
-            if (!VacuumTask.BlocksBreathing(theSpecificCell)) return true;
-            totalBreathableMassAroundCell = 0;
-            __result = new GasBreatherFromWorldProvider.BreathableCellData
-                { Cell = theSpecificCell, ElementID = SimHashes.Vacuum, IsBreathable = false };
-            return false;
-        }
-    }
-
+    // Only the marked gas cell is excluded from ambient breathing, including neighbor searches.
     [HarmonyPatch(typeof(GasBreatherFromWorldProvider), "GetBreathableCellMass")]
     internal static class VacuumBreathingMassPatch
     {
         internal static bool Prefix(int cell, ref SimHashes elementID, ref float __result)
         {
-            // Neighbor searches from outside cannot draw oxygen from a designated room through a door.
             if (!VacuumTask.BlocksBreathing(cell)) return true;
             elementID = SimHashes.Vacuum;
             __result = 0;

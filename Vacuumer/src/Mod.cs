@@ -13,10 +13,13 @@ namespace Vacuumer
 {
     public sealed class Mod : KMod.UserMod2
     {
+        internal static KMod.Mod LoadedMod;
+
         public override void OnLoad(Harmony harmony)
         {
+            LoadedMod = mod;
             base.OnLoad(harmony);
-            Debug.Log("[Vacuumer] 1.0.1 loaded.");
+            Debug.Log("[Vacuumer] 1.1.4 loaded.");
         }
     }
 
@@ -24,22 +27,44 @@ namespace Vacuumer
     // Field names form translation keys; keep them stable when editing text.
     public static class VacuumStrings
     {
-        public static LocString NAME = "Vacuum";
-        public static LocString TOOL_DESCRIPTION = "Drain gas from a room";
-        public static LocString WAITING_NAME = "Vacuuming Errand";
-        public static LocString WAITING_DESCRIPTION = "Duplicants will vacuum this room when available";
-        public static LocString WORKING_NAME = "Vacuuming";
-        public static LocString WORKING_DESCRIPTION = "A Duplicant is pumping gas out of this room";
-        public static LocString ROOM_MISSING_NAME = "Room Does Not Exist";
-        public static LocString ROOM_MISSING_DESCRIPTION = "Room Does Not Exist";
-        public static LocString MOVING_NAME = "Going to Vacuum";
-        public static LocString CHORE_DESCRIPTION = "Drain gas from a room into canisters";
-        public static LocString CANCEL_NAME = "Cancel Vacuuming";
-        public static LocString CANCEL_DESCRIPTION = "Cancel this vacuuming errand";
-        public static LocString NOT_GAS = "Not a gas cell";
-        public static LocString OUTDOORS = "Not inside a room";
-        public static LocString ALREADY_VACUUM = "No gas left";
-        public static LocString PERK_NAME = "Gas Pumping";
+        public static LocString MOD_TITLE;
+        public static LocString MOD_DESCRIPTION;
+        public static LocString NAME;
+        public static LocString TOOL_DESCRIPTION;
+        public static LocString WAITING_NAME;
+        public static LocString WAITING_DESCRIPTION;
+        public static LocString WORKING_NAME;
+        public static LocString WORKING_DESCRIPTION;
+        public static LocString OUTSIDE_ROOM;
+        public static LocString MOVING_NAME;
+        public static LocString CHORE_DESCRIPTION;
+        public static LocString CANCEL_NAME;
+        public static LocString CANCEL_DESCRIPTION;
+        public static LocString NOT_GAS;
+        public static LocString ALREADY_VACUUM;
+        public static LocString PERK_NAME;
+
+        static VacuumStrings() => ResetToEnglish();
+
+        internal static void ResetToEnglish()
+        {
+            MOD_TITLE = "Vacuumer";
+            MOD_DESCRIPTION = "Duplicants can bottle gas at a selected cell, indoors or outdoors.";
+            NAME = "Vacuum";
+            TOOL_DESCRIPTION = "Pump gas";
+            WAITING_NAME = "Vacuuming Errand";
+            WAITING_DESCRIPTION = "A Duplicant will vacuum this cell when available";
+            WORKING_NAME = "Vacuuming";
+            WORKING_DESCRIPTION = "A Duplicant is pumping gas out of this cell";
+            OUTSIDE_ROOM = "Not in a room";
+            MOVING_NAME = "Going to Vacuum";
+            CHORE_DESCRIPTION = "Pump gas from the selected cell into canisters";
+            CANCEL_NAME = "Cancel Vacuuming";
+            CANCEL_DESCRIPTION = "Cancel this vacuuming errand";
+            NOT_GAS = "Not a gas cell";
+            ALREADY_VACUUM = "No gas left";
+            PERK_NAME = "Gas Pumping";
+        }
     }
 
     // Shared localized text, database references, and lazily loaded textures.
@@ -50,13 +75,10 @@ namespace Vacuumer
         internal static Database.SkillPerk VacuumPerk;
         internal static StatusItem Waiting;
         internal static StatusItem Working;
-        internal static StatusItem RoomMissing;
+        internal static StatusItem OutsideRoom;
         internal static string TaskName => VacuumStrings.NAME;
         internal static string WaitingName => VacuumStrings.WAITING_NAME;
         internal static string WaitingDescription => VacuumStrings.WAITING_DESCRIPTION;
-        internal static string OutdoorsMessage => VacuumStrings.OUTDOORS;
-        internal static string NotGasMessage => VacuumStrings.NOT_GAS;
-        internal static string VacuumMessage => VacuumStrings.ALREADY_VACUUM;
         internal static string ToolDescription => VacuumStrings.TOOL_DESCRIPTION;
         private static Sprite icon;
         private static Sprite markerIcon;
@@ -104,17 +126,24 @@ namespace Vacuumer
     {
         internal static void Postfix()
         {
+            VacuumStrings.ResetToEnglish();
             Localization.RegisterForTranslation(typeof(VacuumStrings));
 
             // Simplified Chinese uses zh; English has no Locale. Missing catalogs fall back to English.
             string languageCode = Localization.GetLocale()?.Code;
-            string path = Path.Combine(Path.GetDirectoryName(typeof(Mod).Assembly.Location),
-                "translations", languageCode + ".po");
+            string folder = Path.Combine(Path.GetDirectoryName(typeof(Mod).Assembly.Location), "translations");
+            string path = Path.Combine(folder, languageCode + ".po");
+            if (languageCode == "zh_klei" && !File.Exists(path)) path = Path.Combine(folder, "zh.po");
             if (File.Exists(path))
                 Localization.OverloadStrings(Localization.LoadStringsFile(path, false));
 
             // Rebuild keys after OverloadStrings so field values and ToString agree.
             LocString.CreateLocStringKeys(typeof(VacuumStrings), typeof(VacuumStrings).Namespace + ".");
+            if (Mod.LoadedMod != null)
+            {
+                Mod.LoadedMod.title = VacuumStrings.MOD_TITLE;
+                Mod.LoadedMod.description = VacuumStrings.MOD_DESCRIPTION;
+            }
         }
     }
 
@@ -125,7 +154,7 @@ namespace Vacuumer
         internal static void Postfix()
         {
             var db = Db.Get();
-            var perk = VacuumAssets.VacuumPerk = db.SkillPerks.Add(new Database.SimpleSkillPerk(RoomRules.VacuumPerk, VacuumStrings.PERK_NAME));
+            var perk = VacuumAssets.VacuumPerk = db.SkillPerks.Add(new Database.SimpleSkillPerk(VacuumTask.VacuumPerk, VacuumStrings.PERK_NAME));
             db.Skills.Hauling1.perks.Add(perk);
             // Use mop priorities to participate in native tidying scheduling.
             var mop = db.ChoreTypes.Mop;
@@ -140,9 +169,10 @@ namespace Vacuumer
                 "", StatusItem.IconType.Info, NotificationType.Neutral, false, OverlayModes.None.ID);
             VacuumAssets.Working = new StatusItem("VacuumerWorking", VacuumStrings.WORKING_NAME, VacuumStrings.WORKING_DESCRIPTION,
                 "", StatusItem.IconType.Info, NotificationType.Neutral, false, OverlayModes.None.ID);
-            VacuumAssets.RoomMissing = new StatusItem("VacuumerRoomMissing", VacuumStrings.ROOM_MISSING_NAME,
-                VacuumStrings.ROOM_MISSING_DESCRIPTION, "", StatusItem.IconType.Exclamation,
-                NotificationType.BadMinor, false, OverlayModes.None.ID);
+            // Keep this row in the details panel only, outside the hover card and world overlays.
+            VacuumAssets.OutsideRoom = new StatusItem("VacuumerOutsideRoom", VacuumStrings.OUTSIDE_ROOM, VacuumStrings.OUTSIDE_ROOM,
+                "", StatusItem.IconType.Exclamation, NotificationType.BadMinor, false, OverlayModes.None.ID,
+                status_overlays: 0, showWorldIcon: false);
         }
     }
 
@@ -165,7 +195,7 @@ namespace Vacuumer
         {
             // Harmony injects __0 by position because the native methods name their first parameter differently.
             if (__0 != BionicUpgradeComponentConfig.Booster_Tidy1 ||
-                skillPerks.Any(perk => perk.Id == RoomRules.VacuumPerk)) return;
+                skillPerks.Any(perk => perk.Id == VacuumTask.VacuumPerk)) return;
             skillPerks = skillPerks.Append(VacuumAssets.VacuumPerk).ToArray();
         }
     }
