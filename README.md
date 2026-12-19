@@ -7,6 +7,7 @@ This repository contains the source code for my **Oxygen Not Included** mods.
 ## Mods
 
 - [Vacuumer](Vacuumer/): Lets Duplicants pump gas out of a room.
+- [Rocket Survivors](RocketSurvivors/) starts a new Spaced Out! colony with a rocket breakup and an escape pod landing on the surface.
 
 ## Problems or suggestions?
 
