@@ -1,6 +1,0 @@
-supportedContent: EXPANSION1_ID
-minimumSupportedBuild: 766861
-version: 0.1.0
-APIVersion: 2
-requiredDlcIds:
-- EXPANSION1_ID

@@ -1,0 +1,8 @@
+bin/
+obj/
+dist/
+test-output/
+backups/
+__pycache__/
+*.zip
+!releases/ChristmasDecorations-1.0.0.zip

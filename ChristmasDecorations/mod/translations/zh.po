@@ -1,0 +1,113 @@
+msgid ""
+msgstr ""
+"Language: zh\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "Gingerbread.ChristmasModStrings.NAME"
+msgid "Christmas Decorations"
+msgstr "圣诞装扮"
+
+msgctxt "Gingerbread.ChristmasModStrings.DESC"
+msgid "Don’t forget to take good care of yourself.\nWith love and peace, Merry Christmas."
+msgstr "别忘了好好照顾自己。愿你平安，愿你被爱。圣诞快乐。"
+
+msgctxt "Gingerbread.ChristmasWallpaperStrings.NAME"
+msgid "Christmas Stripe Wallpaper"
+msgstr "圣诞竖条纹壁纸"
+
+msgctxt "Gingerbread.ChristmasWallpaperStrings.DESC"
+msgid "Alternating red and green vertical stripes."
+msgstr "红绿相间的竖条纹。"
+
+msgctxt "Gingerbread.ChristmasWallpaperStrings.GINGERBREAD_NAME"
+msgid "Gingerbread Wallpaper"
+msgstr "姜饼人壁纸"
+
+msgctxt "Gingerbread.ChristmasWallpaperStrings.GINGERBREAD_DESC"
+msgid "Not eatable."
+msgstr "不可食用。"
+
+msgctxt "Gingerbread.ChristmasCottageCotStrings.NAME"
+msgid "Christmas Cottage Cot"
+msgstr "圣诞绒毯床"
+
+msgctxt "Gingerbread.ChristmasCottageCotStrings.DESC"
+msgid "A warm quilt covers the bed."
+msgstr "床上铺着温暖的被子。"
+
+msgctxt "Gingerbread.ChristmasCotStrings.NAME"
+msgid "Christmas Good Job Cot"
+msgstr "圣诞好运床铺"
+
+msgctxt "Gingerbread.ChristmasCotStrings.DESC"
+msgid "A cot decorated with colorful lights."
+msgstr "带有彩灯装饰的床铺。"
+
+msgctxt "Gingerbread.GingerbreadStrings.NAME"
+msgid "Gingerbread"
+msgstr "姜饼人"
+
+msgctxt "Gingerbread.GingerbreadStrings.DESC"
+msgid "An I had but one penny in the world, thou shouldst have it to buy gingerbread!\n— William Shakespeare, Love’s Labour’s Lost"
+msgstr "如果在这世上我只剩一便士，你只需拿着它去买姜饼。\n——威廉·莎士比亚《爱的徒劳》"
+
+msgctxt "Gingerbread.GingerbreadStrings.RECIPEDESC"
+msgid "Bake Sleet Wheat Grain, Pincha Peppernut and Raw Egg into Gingerbread cookies."
+msgstr "将冰霜小麦、火椒和生蛋烤成姜饼人。"
+
+msgctxt "Gingerbread.RedVelvetCakeStrings.NAME"
+msgid "Red Velvet Cake"
+msgstr "红丝绒蛋糕"
+
+msgctxt "Gingerbread.RedVelvetCakeStrings.DESC"
+msgid "Two layers of red cake with soft white frosting, baked for a festive feast."
+msgstr "两层红色蛋糕胚夹着柔软的白色奶油，为节日餐桌添上一抹甜蜜。"
+
+msgctxt "Gingerbread.RedVelvetCakeStrings.RECIPEDESC"
+msgid "Bake Sleet Wheat Grain, Raw Egg and Bristle Berry into Red Velvet Cake."
+msgstr "用冰霜小麦、生蛋和毛刺浆果烘焙红丝绒蛋糕。"
+
+msgctxt "Gingerbread.FoodEffectStrings.RADIATION_REDUCTION_NAME"
+msgid "Radiation Reduction"
+msgstr "新陈代谢"
+
+msgctxt "Gingerbread.FoodEffectStrings.RADIATION_REDUCTION_TOOLTIP"
+msgid "Removes an additional 50 rads per cycle for 1 cycle."
+msgstr "每周期额外移除 50 拉德，持续 1 周期。"
+
+msgctxt "Gingerbread.FoodEffectStrings.OVER_THE_MOON_NAME"
+msgid "Over the Moon"
+msgstr "欢天喜地"
+
+msgctxt "Gingerbread.FoodEffectStrings.OVER_THE_MOON_TOOLTIP"
+msgid "This Duplicant is in high spirits and more likely to trigger an Overjoyed Response."
+msgstr "这名复制人心情大好，更容易触发喜悦反应。"
+
+msgctxt "Gingerbread.ChristmasSnowGlobeStrings.NAME"
+msgid "Snow Globe"
+msgstr "雪景球"
+
+msgctxt "Gingerbread.ChristmasSnowGlobeStrings.DESC"
+msgid "Here, it’s always winter and always Christmas."
+msgstr "这里永远是冬天，也永远是圣诞节。"
+
+msgctxt "Gingerbread.ChristmasSnowGlobeStrings.EFFECT"
+msgid "Moderately increases Decor in the surrounding area."
+msgstr "适度提高周围装饰度。"
+
+msgctxt "Gingerbread.ChristmasHatStrings.NAME"
+msgid "Christmas Hat"
+msgstr "圣诞帽"
+
+msgctxt "Gingerbread.ChristmasWreathStrings.NAME"
+msgid "Wreath"
+msgstr "花环"
+
+msgctxt "Gingerbread.ChristmasWreathStrings.DESC"
+msgid "Berries, petals and ribbons adorn a wooden wreath, bringing festive cheer to the colony."
+msgstr "红果、花瓣与丝带点缀着木制花环，为殖民地添上一点节日气氛。"
+
+msgctxt "Gingerbread.ChristmasWreathStrings.EFFECT"
+msgid "Increases Decor in the surrounding area."
+msgstr "提高周围的装饰度。"

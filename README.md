@@ -7,8 +7,7 @@ This repository contains the source code for my **Oxygen Not Included** mods.
 ## Mods
 
 - [Vacuumer](Vacuumer/): Lets Duplicants pump gas out of a room.
-- [Rocket Survivors](RocketSurvivors/) starts a new Spaced Out! colony with a rocket breakup and an escape pod landing on the surface.
-- [Spring Festival Decorations](SpringFestivalDecorations/) adds six festive furnishings, a lion dance Atmo Suit and a dragon skin for adult Grubgrubs.
+- [Christmas Decorations](ChristmasDecorations/) adds a snow globe, a wreath, festive cot and drywall skins, a knitted hat and two holiday treats. [Download 1.0.0 (ZIP)](https://github.com/orzSXCZ/SXCZ_ONI_MODS/raw/refs/heads/main/ChristmasDecorations/releases/ChristmasDecorations-1.0.0.zip)
 
 ## Problems or suggestions?
 
