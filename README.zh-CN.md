@@ -8,6 +8,7 @@
 
 - [Vacuumer](Vacuumer/)：让复制人给房间抽气。
 - [火箭幸存者](RocketSurvivors/) 让《眼冒金星！》新殖民地的乘员在火箭解体后乘逃生舱降落到地表。
+- [新春装扮包](SpringFestivalDecorations/) 收录六种春节装饰、舞狮气压服和成年果虫的中国龙皮肤。
 
 ## 问题与建议
 

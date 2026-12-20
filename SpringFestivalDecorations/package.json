@@ -1,0 +1,13 @@
+{
+  "name": "sxcz-chinese-new-year",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "art": "node tools/build/pack.cjs",
+    "parts": "node tools/build/export.cjs",
+    "verify": "python tests/verify.py && node tests/art.cjs",
+    "stills": "node tools/build/show.cjs --stills"
+  },
+  "dependencies": { "pngjs": "7.0.0" },
+  "devDependencies": { "@napi-rs/canvas": "0.1.100" }
+}

@@ -8,6 +8,7 @@ This repository contains the source code for my **Oxygen Not Included** mods.
 
 - [Vacuumer](Vacuumer/): Lets Duplicants pump gas out of a room.
 - [Rocket Survivors](RocketSurvivors/) starts a new Spaced Out! colony with a rocket breakup and an escape pod landing on the surface.
+- [Spring Festival Decorations](SpringFestivalDecorations/) adds six festive furnishings, a lion dance Atmo Suit and a dragon skin for adult Grubgrubs.
 
 ## Problems or suggestions?
 
