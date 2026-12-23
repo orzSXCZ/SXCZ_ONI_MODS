@@ -1,0 +1,9 @@
+/node_modules/
+/preview/
+/local-reference/
+*.dll
+*.exe
+*.pdb
+*.zip
+__pycache__/
+.DS_Store

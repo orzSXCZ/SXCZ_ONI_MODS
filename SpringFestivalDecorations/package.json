@@ -1,0 +1,9 @@
+{
+  "name": "sxcz-chinese-new-year",
+  "private": true,
+  "version": "0.4.11",
+  "scripts": {
+    "art": "node tools/build/pack.cjs",
+    "verify": "node tests/art.cjs"
+  }
+}
